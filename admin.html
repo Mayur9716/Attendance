@@ -1997,6 +1997,11 @@
                 </div>
               </div>
 
+              <button type="button" id="exportDailyButton" class="export-button" title="Download the rows shown below (selected date and statuses) as an Excel (.xlsx) file">
+                <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Export</span>
+              </button>
+
               <button type="button" id="refreshAttendanceButton" class="refresh-attendance-button">Refresh</button>
 
             </div>
@@ -3954,6 +3959,8 @@
 
     }
 
+    $('exportDailyButton').addEventListener('click', exportDailyAttendance);
+
     refreshAttendanceButton.addEventListener('click', function() {
       refreshAll(refreshAttendanceButton);
     });
@@ -4087,6 +4094,84 @@
 
     }
 
+    /* The rows currently shown in Daily Attendance (view mode + status filter,
+       alphabetical). The Excel export uses exactly the same rows. */
+    function getDailyVisibleList() {
+
+      const data = dailyAttendanceData;
+
+      if (!data) { return []; }
+
+      const unmarkedMode = dailyViewMode === 'unmarked';
+
+      return (
+        unmarkedMode
+          ? (data.unmarkedEmployees || [])
+          : (data.records || [])
+      ).slice().filter(function(record) {
+        return unmarkedMode ||
+          dailyStatusFilter.length === 0 ||
+          dailyStatusFilter.indexOf(record.status || 'Not Marked') !== -1;
+      }).sort(function(a, b) {
+        return String(a.employeeName || '').localeCompare(
+          String(b.employeeName || ''),
+          'en-IN',
+          { sensitivity: 'base' }
+        );
+      });
+
+    }
+
+    function exportDailyAttendance() {
+
+      const data = dailyAttendanceData;
+
+      if (typeof XLSX === 'undefined') {
+        showDailyMessage(
+          'The Excel library could not be loaded. Check your internet connection and reload the page.',
+          'error'
+        );
+        return;
+      }
+
+      if (!data || !data.date) {
+        showDailyMessage('Attendance for this date has not loaded yet. Please try again.', 'error');
+        return;
+      }
+
+      const unmarkedMode = dailyViewMode === 'unmarked';
+      const list = getDailyVisibleList();
+
+      if (list.length === 0) {
+        showDailyMessage('There are no rows to export for the current selection.', 'error');
+        return;
+      }
+
+      showDailyMessage('', 'success');
+
+      const rows = [['Employee Name', 'Status', 'Check-in Time', 'Marked By']];
+
+      list.forEach(function(record) {
+        rows.push([
+          record.employeeName || '',
+          statusDisplayName(unmarkedMode ? 'Not Marked' : (record.status || 'Not Marked')),
+          unmarkedMode ? '' : (record.checkInTime || ''),
+          unmarkedMode ? '' : (record.markedBy || '')
+        ]);
+      });
+
+      const sheet = XLSX.utils.aoa_to_sheet(rows);
+
+      sheet['!cols'] = [{ wch: 30 }, { wch: 16 }, { wch: 16 }, { wch: 24 }];
+
+      const workbook = XLSX.utils.book_new();
+
+      XLSX.utils.book_append_sheet(workbook, sheet, 'Daily Attendance');
+
+      XLSX.writeFile(workbook, 'Daily_Attendance_' + data.date + '.xlsx');
+
+    }
+
     function renderDaily() {
 
       const data = dailyAttendanceData;
@@ -4138,21 +4223,7 @@
       }
 
       // Always show employees in alphabetical order by name.
-      const list = (
-        unmarkedMode
-          ? (data.unmarkedEmployees || [])
-          : (data.records || [])
-      ).slice().filter(function(record) {
-        return unmarkedMode ||
-          dailyStatusFilter.length === 0 ||
-          dailyStatusFilter.indexOf(record.status || 'Not Marked') !== -1;
-      }).sort(function(a, b) {
-        return String(a.employeeName || '').localeCompare(
-          String(b.employeeName || ''),
-          'en-IN',
-          { sensitivity: 'base' }
-        );
-      });
+      const list = getDailyVisibleList();
 
       dailyTableBody.innerHTML = '';
 
