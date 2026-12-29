@@ -2135,6 +2135,13 @@
               </button>
 
               <div class="monthly-control">
+                <label for="monthlyDepartmentFilter">Department</label>
+                <select id="monthlyDepartmentFilter">
+                  <option value="">All departments</option>
+                </select>
+              </div>
+
+              <div class="monthly-control">
                 <label for="monthSelector">Month</label>
                 <select id="monthSelector">
                   <option value="">Loading…</option>
@@ -3821,6 +3828,77 @@
 
     }
 
+    /* ---------- Monthly Report: department filter ---------- */
+
+    const NO_DEPARTMENT = '__none';
+    const monthlyDepartmentFilter = $('monthlyDepartmentFilter');
+
+    function departmentOf(employee) {
+      return String((employee && employee.department) || '').trim();
+    }
+
+    function matchesMonthlyDepartment(employee) {
+      const wanted = monthlyDepartmentFilter.value;
+      if (!wanted) { return true; }
+      const dept = departmentOf(employee);
+      return wanted === NO_DEPARTMENT ? dept === '' : dept.toLowerCase() === wanted.toLowerCase();
+    }
+
+    function selectedMonthlyDepartmentLabel() {
+      const wanted = monthlyDepartmentFilter.value;
+      return !wanted ? '' : (wanted === NO_DEPARTMENT ? 'No department' : wanted);
+    }
+
+    function fillMonthlyDepartments(employees) {
+
+      const previous = monthlyDepartmentFilter.value;
+      const seen = {};
+      let hasNone = false;
+
+      (employees || []).forEach(function(employee) {
+        const dept = departmentOf(employee);
+        if (!dept) { hasNone = true; return; }
+        const key = dept.toLowerCase();
+        if (!seen[key]) { seen[key] = dept; }
+      });
+
+      const names = Object.keys(seen).map(function(k) { return seen[k]; }).sort(function(a, b) {
+        return a.localeCompare(b, 'en-IN', { sensitivity: 'base' });
+      });
+
+      monthlyDepartmentFilter.innerHTML = '<option value="">All departments</option>';
+
+      names.forEach(function(name) {
+        const option = document.createElement('option');
+        option.value = name;
+        option.textContent = name;
+        monthlyDepartmentFilter.appendChild(option);
+      });
+
+      if (hasNone) {
+        const option = document.createElement('option');
+        option.value = NO_DEPARTMENT;
+        option.textContent = 'No department';
+        monthlyDepartmentFilter.appendChild(option);
+      }
+
+      // Keep the choice if that department still exists.
+      const stillThere = Array.prototype.some.call(monthlyDepartmentFilter.options, function(o) {
+        return o.value.toLowerCase() === String(previous).toLowerCase();
+      });
+
+      monthlyDepartmentFilter.value = stillThere
+        ? Array.prototype.find.call(monthlyDepartmentFilter.options, function(o) {
+            return o.value.toLowerCase() === String(previous).toLowerCase();
+          }).value
+        : '';
+    }
+
+    monthlyDepartmentFilter.addEventListener('change', function() {
+      clearMessage(monthlyMessage, 'inline-message');
+      if (currentMonthlyData) { renderMonthlyTable(currentMonthlyData); }
+    });
+
     function renderMonthlyTable(monthly) {
 
       if (!monthly) {
@@ -3829,13 +3907,17 @@
 
       currentMonthlyData = monthly;
 
+      fillMonthlyDepartments(monthly.employees);
+
+      const deptLabel = selectedMonthlyDepartmentLabel();
+
       monthlySectionTitle.textContent =
-        'Monthly Attendance — ' + monthly.monthLabel;
+        'Monthly Attendance — ' + monthly.monthLabel + (deptLabel ? ' · ' + deptLabel : '');
 
       monthlyTableBody.innerHTML = '';
 
       const employees = Array.isArray(monthly.employees)
-        ? monthly.employees.slice().sort(function(a, b) {
+        ? monthly.employees.filter(matchesMonthlyDepartment).slice().sort(function(a, b) {
             const nameA = (a.employeeName || '').toLowerCase();
             const nameB = (b.employeeName || '').toLowerCase();
             return nameA.localeCompare(nameB);
@@ -5323,12 +5405,12 @@
 
       const dateCount = result.dates.length;
 
-      const firstDateCol = 2;
+      const firstDateCol = 3;
       const workingDaysCol = firstDateCol + dateCount;
       const percentCol = workingDaysCol + 1;
       const totalCols = percentCol + 1;
 
-      const header = ['Employee Name', 'Employee ID'];
+      const header = ['Employee Name', 'Employee ID', 'Department'];
 
       result.dates.forEach(function(item) {
 
@@ -5412,7 +5494,7 @@
         percentCells.push({ rowIndex: rowIndex, cell: percentCell });
 
         rows.push(
-          [employee.employeeName, employee.employeeId]
+          [employee.employeeName, employee.employeeId, departmentOf(employee)]
             .concat(statuses, [workingDays, null])
         );
 
@@ -5444,7 +5526,7 @@
         e: { r: noteRow, c: totalCols - 1 }
       });
 
-      const columns = [{ wch: 28 }, { wch: 12 }];
+      const columns = [{ wch: 28 }, { wch: 12 }, { wch: 18 }];
 
       result.dates.forEach(function() {
         columns.push({ wch: 16 });
@@ -5459,9 +5541,13 @@
 
       XLSX.utils.book_append_sheet(workbook, sheet, 'Attendance');
 
+      const deptLabel = selectedMonthlyDepartmentLabel();
+
       XLSX.writeFile(
         workbook,
-        'Attendance_' + String(result.monthLabel).replace(/\s+/g, '_') + '.xlsx'
+        'Attendance_' + String(result.monthLabel).replace(/\s+/g, '_') +
+          (deptLabel ? '_' + deptLabel.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '') : '') +
+          '.xlsx'
       );
 
     }
@@ -5506,12 +5592,24 @@
             return;
           }
 
+          // Same department filter as the table.
+          result.employees = (result.employees || []).filter(matchesMonthlyDepartment);
+
+          if (result.employees.length === 0) {
+            setMessage(monthlyMessage, 'inline-message',
+              'There are no employees to export for the selected department.', 'error');
+            return;
+          }
+
           try {
 
             buildAndDownloadWorkbook(result);
 
+            const deptLabel = selectedMonthlyDepartmentLabel();
+
             setMessage(monthlyMessage, 'inline-message',
-              'Exported ' + result.monthLabel + ' attendance to Excel.', 'success');
+              'Exported ' + result.monthLabel + ' attendance' +
+              (deptLabel ? ' (' + deptLabel + ')' : '') + ' to Excel.', 'success');
 
           } catch (error) {
 
